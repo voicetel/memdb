@@ -873,6 +873,36 @@ log.Printf("leader: %v  addr: %s", node.IsLeader(), node.LeaderAddr())
 log.Printf("stats: %v", node.Stats())
 ```
 
+### Backup and restore of a running cluster
+
+`node.Snapshot(w)` takes a Raft snapshot on this node and writes it to `w`:
+the state machine as of the last entry the node applied, as the DB's
+`Serialize` produced it. It works on any voter, so a backup can come from a
+follower while the cluster keeps writing; Raft keeps the snapshot as one of
+its own, so it also compacts that node's log. The snapshot store checks the
+snapshot's checksum as it opens it. A node that has applied nothing returns
+`raft.ErrNothingToSnapshot`.
+
+`node.Restore(r, timeout)` loads such a snapshot on the leader and replicates
+it: every voter's state becomes the snapshot's, replacing whatever the cluster
+held, and the cluster carries on from it. It keeps the cluster's current
+membership, so a new cluster can load an old one's backup. Called elsewhere it
+fails with `raft.ErrNotLeader`.
+
+```go
+// On any node, while the cluster runs
+var buf bytes.Buffer
+info, err := node.Snapshot(&buf) // info: Index, Term, Size
+if err != nil {
+    log.Fatal(err)
+}
+
+// Later, on the leader of a cluster that should hold it
+if err := leader.Restore(bytes.NewReader(buf.Bytes()), 10*time.Second); err != nil {
+    log.Fatal(err)
+}
+```
+
 ### Shutdown
 
 ```go
